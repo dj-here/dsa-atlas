@@ -450,7 +450,7 @@ def call_gemini_with_rotation(
                 error_message=last_error,
             )
 
-            if http_status == 404:
+            if http_status in (400, 404):
                 exhausted_models.add(model)
                 continue
             if http_status in (500, 502, 503, 504):
@@ -459,7 +459,8 @@ def call_gemini_with_rotation(
             break
         except Exception as exc:
             elapsed = time.perf_counter() - t0
-            last_error = f"Exception [{model}] ({type(exc).__name__}): {exc}"
+            err_detail = re.sub(r"\s+", " ", str(exc)).strip()[:280]
+            last_error = f"Exception [{model}] ({type(exc).__name__}): {err_detail}"
             log(f"  -> {last_error} ({elapsed:.1f}s)")
             log_token_usage(
                 conn,

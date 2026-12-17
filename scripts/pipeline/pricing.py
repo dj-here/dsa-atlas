@@ -11,34 +11,44 @@ from typing import Any
 
 import requests
 
-# Public reference list prices ($ per 1M tokens) for transparent cost estimation.
-# When free_tier_only=True, billed_cost_usd is recorded as 0 while estimated_cost_usd
-# tracks equivalent list value.
 LIST_PRICING_PER_1M: dict[str, tuple[float, float]] = {
-    "gemini-3.8-flash": (0.30, 2.50),
-    "gemini-3.6-flash": (0.25, 2.00),
-    "gemini-3.5-flash-lite": (0.10, 0.40),
     "gemini-3.1-flash-lite": (0.10, 0.40),
-    "gemini-2.5-flash": (0.30, 2.50),
-    "gemini-2.5-flash-lite": (0.10, 0.40),
+    "gemini-3.5-flash-lite": (0.10, 0.40),
+    "gemini-3.6-flash": (0.25, 2.00),
+    "gemini-3.8-flash": (0.30, 2.50),
+    "gemini-3-flash": (0.25, 2.00),
 }
 
+DISALLOWED_MODEL_KEYWORDS = (
+    "pro",
+    "image",
+    "veo",
+    "tts",
+    "audio",
+    "live",
+    "computer-use",
+    "robotics",
+    "embedding",
+    "deep-research",
+    "antigravity",
+    "gemma",
+)
+
 FREE_TIER_SAFE_PREFIXES = (
-    "gemini-3.6-flash",
-    "gemini-3.5-flash-lite",
     "gemini-3.1-flash-lite",
+    "gemini-3.5-flash-lite",
+    "gemini-3.6-flash",
     "gemini-3.8-flash",
-    "gemini-2.5-flash",
-    "gemini-2.5-flash-lite",
+    "gemini-3-flash",
 )
 
 PREFERRED_FREE_ORDER = [
-    "gemini-3.6-flash",
-    "gemini-3.5-flash-lite",
-    "gemini-3.8-flash",
     "gemini-3.1-flash-lite",
-    "gemini-2.5-flash",
-    "gemini-2.5-flash-lite",
+    "gemini-3.5-flash-lite",
+    "gemini-3.6-flash",
+    "gemini-3-flash-preview",
+    "gemini-3.1-flash-lite-preview",
+    "gemini-3.8-flash",
 ]
 
 
@@ -54,17 +64,11 @@ class BudgetState:
 
 def is_free_tier_model(model: str) -> bool:
     norm = model.replace("models/", "").strip().lower()
+    if any(bad in norm for bad in DISALLOWED_MODEL_KEYWORDS):
+        return False
     if any(norm.startswith(p) for p in FREE_TIER_SAFE_PREFIXES):
         return True
-    return (
-        "flash" in norm
-        and "pro" not in norm
-        and "image" not in norm
-        and "veo" not in norm
-        and "tts" not in norm
-        and "audio" not in norm
-        and "live" not in norm
-    )
+    return "flash" in norm and "2.0" not in norm and "2.5" not in norm
 
 
 def calculate_token_costs(
@@ -74,7 +78,7 @@ def calculate_token_costs(
     free_tier_only: bool,
 ) -> tuple[Decimal, Decimal]:
     norm = model.replace("models/", "").strip().lower()
-    in_rate, out_rate = (0.30, 2.50)
+    in_rate, out_rate = (0.10, 0.40)
     for key, rates in LIST_PRICING_PER_1M.items():
         if norm.startswith(key):
             in_rate, out_rate = rates
@@ -146,7 +150,6 @@ def discover_gemini_models(
                 if "generateContent" in m.get("supportedGenerationMethods", [])
             ]
             usable_set = set(usable)
-            print(f"Discovered {len(usable)} generateContent models: {sorted(usable)[:20]}", flush=True)
 
             if preferred and preferred in usable_set:
                 if not free_tier_only or is_free_tier_model(preferred):
@@ -173,4 +176,4 @@ def discover_gemini_models(
 
 def resolve_gemini_model(api_key: str, preferred_model: str | None, free_tier_only: bool) -> str:
     models = discover_gemini_models(api_key, preferred_model, free_tier_only)
-    return models[0] if models else (preferred_model or "gemini-3.6-flash")
+    return models[0] if models else (preferred_model or "gemini-3.1-flash-lite")

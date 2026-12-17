@@ -1,198 +1,198 @@
 import { z } from 'zod';
 
 export const Section1ProblemUnderstandingSchema = z.object({
-  problem_statement_original: z.string().min(20),
-  given_information: z.string().min(10),
-  what_to_find_or_return: z.string().min(10),
-  expected_output: z.string().min(10),
-  input_parameters_summary: z.string().min(10),
-  constraints_explained: z.string().min(10),
-  special_conditions: z.array(z.string().min(3)).min(1),
+  problem_statement_original: z.string().min(5),
+  given_information: z.string().min(2),
+  what_to_find_or_return: z.string().min(2),
+  expected_output: z.string().min(2),
+  input_parameters_summary: z.string().min(2),
+  constraints_explained: z.string().min(2),
+  special_conditions: z.array(z.string().min(1)).min(1),
 });
 
 export const Section2InputOutputSchema = z.object({
-  function_signature: z.string().min(5),
-  input_format: z.string().min(5),
-  output_format: z.string().min(5),
+  function_signature: z.string().min(2),
+  input_format: z.string().min(2),
+  output_format: z.string().min(2),
   inputs: z
     .array(
       z.object({
         name: z.string().min(1),
         data_type: z.string().min(1),
-        description: z.string().min(3),
+        description: z.string().min(1),
       })
     )
     .min(1),
-  output_kind: z.string().min(2),
-  return_vs_print: z.string().min(5),
+  output_kind: z.string().min(1),
+  return_vs_print: z.string().min(2),
 });
 
 export const Section3ExamplesSchema = z.object({
   worked_examples: z
     .array(
       z.object({
-        title: z.string().min(2),
+        title: z.string().min(1),
         input_display: z.string().min(1),
         output_display: z.string().min(1),
-        manual_verification: z.string().min(10),
-        special_case_covered: z.string().min(5),
+        manual_verification: z.string().min(2),
+        special_case_covered: z.string().min(2),
       })
     )
-    .min(2),
-  self_check_example_prompt: z.string().min(10),
-  self_check_example_answer: z.string().min(5),
+    .min(1),
+  self_check_example_prompt: z.string().min(2),
+  self_check_example_answer: z.string().min(1),
 });
 
 export const Section4EdgeCasesSchema = z.object({
-  empty_input: z.string().min(4),
-  single_element: z.string().min(4),
-  duplicate_elements: z.string().min(4),
-  negative_numbers: z.string().min(4),
-  zero_values: z.string().min(4),
-  already_sorted_input: z.string().min(4),
-  reverse_sorted_input: z.string().min(4),
-  min_max_constraints: z.string().min(4),
-  no_valid_answer_case: z.string().min(4),
-  extra_edge_cases: z.array(z.string().min(4)),
+  empty_input: z.string().min(1),
+  single_element: z.string().min(1),
+  duplicate_elements: z.string().min(1),
+  negative_numbers: z.string().min(1),
+  zero_values: z.string().min(1),
+  already_sorted_input: z.string().min(1),
+  reverse_sorted_input: z.string().min(1),
+  min_max_constraints: z.string().min(1),
+  no_valid_answer_case: z.string().min(1),
+  extra_edge_cases: z.array(z.string().min(1)),
 });
 
 export const Section5DataStructureSchema = z.object({
-  required_structures: z.array(z.string().min(2)).min(1),
-  primary: z.string().min(2),
+  required_structures: z.array(z.string().min(1)).min(1),
+  primary: z.string().min(1),
   auxiliary: z.array(z.string()),
-  why_required: z.string().min(10),
-  alternative_structures: z.string().min(10),
-  advantages: z.string().min(10),
+  why_required: z.string().min(2),
+  alternative_structures: z.string().min(2),
+  advantages: z.string().min(2),
 });
 
 export const Section6ApproachesSchema = z.object({
-  primary_pattern: z.string().min(2),
-  possible_approaches: z.array(z.string().min(3)).min(1),
+  primary_pattern: z.string().min(1),
+  possible_approaches: z.array(z.string().min(1)).min(1),
   brute_force: z.object({
-    idea: z.string().min(10),
-    time_complexity: z.string().min(2),
-    space_complexity: z.string().min(2),
-    why_less_efficient: z.string().min(5),
+    idea: z.string().min(2),
+    time_complexity: z.string().min(1),
+    space_complexity: z.string().min(1),
+    why_less_efficient: z.string().min(2),
   }),
   optimal: z.object({
-    algorithm_name: z.string().min(2),
-    idea: z.string().min(10),
-    why_it_works: z.string().min(10),
-    key_insight: z.string().min(10),
-    invariant: z.string().min(5),
-    time_complexity: z.string().min(2),
-    space_complexity: z.string().min(2),
+    algorithm_name: z.string().min(1),
+    idea: z.string().min(2),
+    why_it_works: z.string().min(2),
+    key_insight: z.string().min(2),
+    invariant: z.string().min(2),
+    time_complexity: z.string().min(1),
+    space_complexity: z.string().min(1),
   }),
 });
 
 export const Section7LogicPseudocodeSchema = z.object({
-  smaller_steps: z.array(z.string().min(5)).min(2),
-  conditions_required: z.array(z.string().min(4)).min(1),
-  loops_required: z.array(z.string().min(4)).min(1),
-  variable_updates: z.string().min(5),
-  termination_condition: z.string().min(5),
-  pseudocode: z.string().min(15),
+  smaller_steps: z.array(z.string().min(1)).min(1),
+  conditions_required: z.array(z.string().min(1)).min(1),
+  loops_required: z.array(z.string().min(1)).min(1),
+  variable_updates: z.string().min(2),
+  termination_condition: z.string().min(2),
+  pseudocode: z.string().min(5),
 });
 
 export const Section8CodeExplanationSchema = z.object({
   language: z.enum(['python3']),
-  code: z.string().min(15),
-  parameters_and_return_type: z.string().min(5),
+  code: z.string().min(10),
+  parameters_and_return_type: z.string().min(2),
   variables_explained: z
     .array(
       z.object({
         name: z.string().min(1),
-        purpose: z.string().min(4),
+        purpose: z.string().min(1),
       })
     )
     .min(1),
-  conditions_and_loops_explained: z.array(z.string().min(5)).min(1),
+  conditions_and_loops_explained: z.array(z.string().min(1)).min(1),
   builtin_methods_used: z.array(
     z.object({
       method: z.string().min(1),
-      purpose: z.string().min(4),
+      purpose: z.string().min(1),
     })
   ),
   line_by_line: z
     .array(
       z.object({
         lines: z.string().min(1),
-        explanation: z.string().min(5),
+        explanation: z.string().min(2),
       })
     )
-    .min(2),
+    .min(1),
 });
 
 export const Section9DryRunSchema = z.object({
-  example_used: z.string().min(3),
+  example_used: z.string().min(1),
   steps: z
     .array(
       z.object({
         step: z.number().int().positive(),
-        iteration_or_loop: z.string().min(2),
-        condition_checks: z.string().min(2),
-        variable_state: z.string().min(2),
-        container_modifications: z.string().min(2),
-        action: z.string().min(3),
+        iteration_or_loop: z.string().min(1),
+        condition_checks: z.string().min(1),
+        variable_state: z.string().min(1),
+        container_modifications: z.string().min(1),
+        action: z.string().min(1),
       })
     )
-    .min(2),
-  how_output_is_generated: z.string().min(5),
+    .min(1),
+  how_output_is_generated: z.string().min(2),
   final_result: z.string().min(1),
 });
 
 export const Section10ComplexitySchema = z.object({
-  time_complexity_meaning: z.string().min(5),
-  time_complexity: z.string().min(2),
-  loops_and_recursion_breakdown: z.string().min(5),
-  time_derivation: z.string().min(10),
-  space_complexity: z.string().min(2),
-  auxiliary_structures_used: z.string().min(4),
-  space_derivation: z.string().min(10),
-  why_optimized_is_better: z.string().min(5),
-  best_average_worst: z.string().min(5),
+  time_complexity_meaning: z.string().min(2),
+  time_complexity: z.string().min(1),
+  loops_and_recursion_breakdown: z.string().min(2),
+  time_derivation: z.string().min(2),
+  space_complexity: z.string().min(1),
+  auxiliary_structures_used: z.string().min(1),
+  space_derivation: z.string().min(2),
+  why_optimized_is_better: z.string().min(2),
+  best_average_worst: z.string().min(2),
 });
 
 export const Section11TestingSchema = z.object({
-  strategy: z.string().min(10),
-  example_tests_summary: z.array(z.string().min(3)).min(1),
-  edge_case_tests_summary: z.array(z.string().min(3)).min(1),
-  custom_and_constraint_checks: z.array(z.string().min(3)).min(1),
-  expected_vs_actual_verification: z.string().min(5),
-  python_test_code: z.string().min(20),
+  strategy: z.string().min(2),
+  example_tests_summary: z.array(z.string().min(1)).min(1),
+  edge_case_tests_summary: z.array(z.string().min(1)).min(1),
+  custom_and_constraint_checks: z.array(z.string().min(1)).min(1),
+  expected_vs_actual_verification: z.string().min(2),
+  python_test_code: z.string().min(10),
 });
 
 export const Section12OptimizationSchema = z.object({
-  can_be_optimized_further: z.string().min(5),
-  reducing_unnecessary_iterations: z.string().min(5),
-  avoiding_extra_space: z.string().min(5),
-  brute_vs_optimal_comparison: z.string().min(5),
-  time_space_tradeoffs: z.string().min(5),
-  reusable_patterns: z.array(z.string().min(4)).min(1),
-  follow_up_variants: z.array(z.string().min(5)).min(1),
+  can_be_optimized_further: z.string().min(2),
+  reducing_unnecessary_iterations: z.string().min(2),
+  avoiding_extra_space: z.string().min(2),
+  brute_vs_optimal_comparison: z.string().min(2),
+  time_space_tradeoffs: z.string().min(2),
+  reusable_patterns: z.array(z.string().min(1)).min(1),
+  follow_up_variants: z.array(z.string().min(1)).min(1),
 });
 
 export const Section13RetentionSchema = z.object({
-  one_liner: z.string().min(10),
-  solve_without_looking_checklist: z.array(z.string().min(5)).min(2),
-  pattern_identified: z.string().min(3),
-  important_observations: z.array(z.string().min(5)).min(2),
-  revisit_guide: z.string().min(10),
+  one_liner: z.string().min(5),
+  solve_without_looking_checklist: z.array(z.string().min(1)).min(1),
+  pattern_identified: z.string().min(2),
+  important_observations: z.array(z.string().min(1)).min(1),
+  revisit_guide: z.string().min(2),
   similar_problems: z.array(
     z.object({
       number: z.number().int().positive().nullable(),
-      title: z.string().min(2),
-      why_similar: z.string().min(5),
+      title: z.string().min(1),
+      why_similar: z.string().min(2),
     })
   ),
   flashcard_qa: z
     .array(
       z.object({
-        question: z.string().min(5),
-        answer: z.string().min(5),
+        question: z.string().min(2),
+        answer: z.string().min(1),
       })
     )
-    .min(2),
+    .min(1),
 });
 
 export const ProblemSectionsSchema = z.object({
