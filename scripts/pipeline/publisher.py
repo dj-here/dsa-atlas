@@ -53,6 +53,24 @@ def decide_publish_outcome(
     return ("tested", None)
 
 
+def compute_should_continue(
+    *,
+    halted_reason: str | None,
+    remaining_count: int,
+    calls_today: int,
+    daily_limit: int,
+    attempted_count: int,
+) -> bool:
+    """Return True if the workflow should immediately dispatch another batch."""
+    budget_halted = bool(halted_reason and halted_reason.startswith("BUDGET_OR_CAP_STOP"))
+    return (
+        (not budget_halted)
+        and remaining_count > 0
+        and calls_today < daily_limit
+        and attempted_count > 0
+    )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--candidates", type=str, default="pipeline_artifacts/candidates.json")
@@ -229,31 +247,31 @@ def main() -> None:
                     ),
                 )
 
-        cur.execute(
-            "SELECT COUNT(*)::int FROM problems WHERE status IN ('pending', 'failed')"
-        )
-        remaining_count = int(cur.fetchone()[0])
-        cur.execute(
-            """
-            SELECT COUNT(*)::int FROM token_usage_logs
-            WHERE created_at >= date_trunc('day', NOW() AT TIME ZONE 'UTC')
-            """
-        )
-        calls_today = int(cur.fetchone()[0])
-        cur.execute("SELECT daily_request_limit FROM pipeline_settings WHERE id = 1")
-        row = cur.fetchone()
-        db_daily_limit = int(row[0]) if row else 400
-        env_daily = os.environ.get("GEMINI_DAILY_LIMIT")
-        daily_limit = int(env_daily) if env_daily not in (None, "") else db_daily_limit
+            cur.execute(
+                "SELECT COUNT(*)::int FROM problems WHERE status IN ('pending', 'failed')"
+            )
+            remaining_count = int(cur.fetchone()[0])
+            cur.execute(
+                """
+                SELECT COUNT(*)::int FROM token_usage_logs
+                WHERE created_at >= date_trunc('day', NOW() AT TIME ZONE 'UTC')
+                """
+            )
+            calls_today = int(cur.fetchone()[0])
+            cur.execute("SELECT daily_request_limit FROM pipeline_settings WHERE id = 1")
+            row = cur.fetchone()
+            db_daily_limit = int(row[0]) if row else 400
+            env_daily = os.environ.get("GEMINI_DAILY_LIMIT")
+            daily_limit = int(env_daily) if env_daily not in (None, "") else db_daily_limit
 
         conn.commit()
 
-    budget_halted = bool(halted_reason and halted_reason.startswith("BUDGET_OR_CAP_STOP"))
-    should_continue = (
-        (not budget_halted)
-        and remaining_count > 0
-        and calls_today < daily_limit
-        and attempted_count > 0
+    should_continue = compute_should_continue(
+        halted_reason=halted_reason,
+        remaining_count=remaining_count,
+        calls_today=calls_today,
+        daily_limit=daily_limit,
+        attempted_count=attempted_count,
     )
 
     gh_out = os.environ.get("GITHUB_OUTPUT")

@@ -1,5 +1,5 @@
 from generator import validate_generated_python
-from publisher import decide_publish_outcome
+from publisher import compute_should_continue, decide_publish_outcome
 from schema import GEMINI_ALLOWED_SCHEMA_KEYS, GeneratedProblemPayload, build_gemini_response_schema
 
 
@@ -262,3 +262,26 @@ def test_generator_rejects_single_line_broken_python_syntax():
 
     good = GeneratedProblemPayload.model_validate(_valid_payload(confidence="high", title_guess=False))
     assert validate_generated_python(good) is None
+
+
+def test_publisher_continuation_respects_budget_and_runtime_handoff():
+    assert (
+        compute_should_continue(
+            halted_reason="Soft runtime limit reached (1500s); handing off.",
+            remaining_count=100,
+            calls_today=200,
+            daily_limit=1200,
+            attempted_count=20,
+        )
+        is True
+    )
+    assert (
+        compute_should_continue(
+            halted_reason="BUDGET_OR_CAP_STOP: Daily request cap reached",
+            remaining_count=100,
+            calls_today=1200,
+            daily_limit=1200,
+            attempted_count=20,
+        )
+        is False
+    )
