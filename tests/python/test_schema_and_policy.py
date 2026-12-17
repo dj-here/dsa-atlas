@@ -1,5 +1,6 @@
+from generator import validate_generated_python
 from publisher import decide_publish_outcome
-from schema import GEMINI_ALLOWED_SCHEMA_KEYS, build_gemini_response_schema
+from schema import GEMINI_ALLOWED_SCHEMA_KEYS, GeneratedProblemPayload, build_gemini_response_schema
 
 
 def _collect_schema_meta_keys(node, found):
@@ -247,3 +248,17 @@ def test_publisher_marks_uncertain_or_failed_tests_as_needs_review():
     )
     assert status_ok == "tested"
     assert reason_ok is None
+
+
+def test_generator_rejects_single_line_broken_python_syntax():
+    bad = _valid_payload(confidence="high", title_guess=False)
+    bad["sections"]["code_explanation"]["code"] = (
+        "class Solution: def strStr(self, a: str, b: str) -> int: return 0"
+    )
+    model_obj = GeneratedProblemPayload.model_validate(bad)
+    err = validate_generated_python(model_obj)
+    assert err is not None
+    assert "Python syntax error" in err
+
+    good = GeneratedProblemPayload.model_validate(_valid_payload(confidence="high", title_guess=False))
+    assert validate_generated_python(good) is None

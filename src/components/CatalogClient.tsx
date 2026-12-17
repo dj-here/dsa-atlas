@@ -291,38 +291,81 @@ export function CatalogClient({ initialData, initialFilters }: CatalogClientProp
           </div>
 
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-            <div className="surface-muted rounded-xl px-3.5 py-2.5">
+            <button
+              type="button"
+              onClick={() => {
+                setStatus('');
+                navigateWithParams({ status: '', page: 1 });
+              }}
+              className={cn(
+                'surface-muted rounded-xl px-3.5 py-2.5 text-left transition-colors hover:border-indigo-500/50',
+                status === '' && 'border-indigo-500/60 ring-1 ring-indigo-500/40'
+              )}
+            >
               <div className="text-[11px] font-medium uppercase tracking-wider text-[var(--fg-muted)]">
                 Catalog
               </div>
               <div className="mt-0.5 text-lg font-bold tabular-nums">
                 {formatNumber(data.catalogTotalCount)}
               </div>
-            </div>
-            <div className="surface-muted rounded-xl px-3.5 py-2.5">
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const nextStatus = status === 'tested' ? '' : 'tested';
+                setStatus(nextStatus);
+                navigateWithParams({ status: nextStatus, page: 1 });
+              }}
+              className={cn(
+                'surface-muted rounded-xl px-3.5 py-2.5 text-left transition-colors hover:border-emerald-500/50',
+                status === 'tested' && 'border-emerald-500/60 ring-1 ring-emerald-500/40'
+              )}
+            >
               <div className="text-[11px] font-medium uppercase tracking-wider text-emerald-500">
                 Tested
               </div>
               <div className="mt-0.5 text-lg font-bold tabular-nums text-emerald-500">
                 {formatNumber(testedCount)}
               </div>
-            </div>
-            <div className="surface-muted rounded-xl px-3.5 py-2.5">
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const nextStatus = status === 'needs-review' ? '' : 'needs-review';
+                setStatus(nextStatus);
+                navigateWithParams({ status: nextStatus, page: 1 });
+              }}
+              className={cn(
+                'surface-muted rounded-xl px-3.5 py-2.5 text-left transition-colors hover:border-amber-500/50',
+                status === 'needs-review' && 'border-amber-500/60 ring-1 ring-amber-500/40'
+              )}
+            >
               <div className="text-[11px] font-medium uppercase tracking-wider text-amber-500">
                 Needs Review
               </div>
               <div className="mt-0.5 text-lg font-bold tabular-nums text-amber-500">
                 {formatNumber(needsReviewCount)}
               </div>
-            </div>
-            <div className="surface-muted rounded-xl px-3.5 py-2.5">
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const nextStatus = status === 'pending' ? '' : 'pending';
+                setStatus(nextStatus);
+                navigateWithParams({ status: nextStatus, page: 1 });
+              }}
+              className={cn(
+                'surface-muted rounded-xl px-3.5 py-2.5 text-left transition-colors hover:border-indigo-500/50',
+                status === 'pending' && 'border-indigo-500/60 ring-1 ring-indigo-500/40'
+              )}
+            >
               <div className="text-[11px] font-medium uppercase tracking-wider text-[var(--fg-muted)]">
                 Queued
               </div>
               <div className="mt-0.5 text-lg font-bold tabular-nums">
                 {formatNumber(pendingCount)}
               </div>
-            </div>
+            </button>
           </div>
         </div>
 
@@ -438,6 +481,40 @@ export function CatalogClient({ initialData, initialFilters }: CatalogClientProp
             Generation Progress
           </Link>{' '}
           once migrations and catalog sync complete.
+        </div>
+      ) : null}
+
+      {data.dbReady && pendingCount > 0 ? (
+        <div className="surface-card flex flex-col justify-between gap-3 rounded-2xl border-indigo-500/30 bg-indigo-500/5 px-4 py-3 text-xs sm:flex-row sm:items-center sm:text-sm">
+          <div className="text-[var(--fg)]">
+            <strong>{formatNumber(testedCount)}</strong> problems currently have verified 13-section
+            study guides ready; <strong>{formatNumber(pendingCount)}</strong> more are queued in
+            free-tier background batches.
+          </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                const nextStatus = status === 'tested' ? '' : 'tested';
+                setStatus(nextStatus);
+                navigateWithParams({ status: nextStatus, page: 1 });
+              }}
+              className={cn(
+                'rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors',
+                status === 'tested'
+                  ? 'border-emerald-500 bg-emerald-500 text-slate-950'
+                  : 'border-emerald-500/40 bg-emerald-500/15 text-emerald-600 hover:bg-emerald-500/25 dark:text-emerald-300'
+              )}
+            >
+              {status === 'tested' ? 'Showing Ready Only' : 'Show Ready Problems Only'}
+            </button>
+            <Link
+              href="/progress"
+              className="rounded-lg border border-[var(--border)] bg-[var(--bg-elevated)] px-3 py-1.5 text-xs font-semibold hover:border-indigo-500/50"
+            >
+              Pipeline Progress
+            </Link>
+          </div>
         </div>
       ) : null}
 

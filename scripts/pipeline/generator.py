@@ -7,6 +7,7 @@ call, and write candidates.json (without any secrets) for the isolated sandbox j
 from __future__ import annotations
 
 import argparse
+import ast
 import json
 import os
 import random
@@ -34,8 +35,8 @@ STRICT RULES:
 1. NEVER copy, paraphrase closely, or reproduce LeetCode problem statements, official examples, exact constraints text, official editorials, or community solutions. Write every explanation, scenario, example, edge case, Python implementation, and test case completely originally.
 2. NEVER guess a problem from its title alone. If you are not completely certain about the exact mathematical/algorithmic problem behind the given number, title, slug, and topics (for instance, recent problems, locked/premium problems you do not reliably know, or ambiguous titles), you MUST set confidence_level="uncertain", is_title_guess=true, and explain why in uncertainty_reason.
 3. All code MUST be clean Python 3 using standard library modules only (e.g. typing, collections, heapq, bisect, math, functools, itertools, sqlite3). Avoid external third-party packages.
-4. In section 8 (code_explanation.code), write self-contained Python 3 code defining either `class Solution:` or a clearly named top-level function matching `input_output.function_signature`.
-5. In section 11 (testing.python_test_code), write thorough, deterministic Python tests (using `assert` statements or `unittest`) that directly exercise normal examples, edge cases, and custom/constraint sanity checks against the code in section 8. Assume section 8's code is imported via `from solution import *` OR already in scope; you may include `from solution import *` safely. Never read files, spawn processes, or use network/environment variables.
+4. In section 8 (code_explanation.code), write self-contained multi-line Python 3 code defining either `class Solution:` or a clearly named top-level function matching `input_output.function_signature`. ALWAYS use real `\n` newlines and 4-space indentation; NEVER collapse compound statements (`class`, `def`, `if`, `for`, `while`) onto one line.
+5. In section 11 (testing.python_test_code), write thorough, deterministic multi-line Python tests (using real `\n` newlines, 4-space indentation, `assert` statements, or `unittest`) that directly exercise normal examples, edge cases, and custom/constraint sanity checks against the code in section 8. Assume section 8's code is imported via `from solution import *` OR already in scope; you may include `from solution import *` safely. Never read files, spawn processes, or use network/environment variables.
 6. Populate EVERY field of all 13 sections completely and concisely:
    - Section 4 (edge_cases): Address all 9 categories; if a category does not apply (e.g. negative numbers on a string-only problem), explain briefly why it is not applicable instead of leaving it blank.
    - Section 9 (dry_run): Provide concrete step-by-step trace rows tracking iteration, condition checks, variables, and container state.
@@ -149,7 +150,7 @@ def claim_problems(
                     attempts = attempts + 1,
                     updated_at = NOW()
                 WHERE number = ANY(%s)
-                  AND status IN ('pending', 'failed')
+                  AND status <> 'tested'
                 RETURNING id, number, title, slug, difficulty, topics, is_premium, attempts
                 """,
                 (problem_numbers,),
@@ -290,6 +291,22 @@ def parse_429_info(resp_text: str) -> tuple[bool, float | None, str]:
     return is_daily, delay, compact[:320]
 
 
+_LAST_CALL_TS: float = 0.0
+
+
+def validate_generated_python(validated: GeneratedProblemPayload) -> str | None:
+    """Verify both solution and test snippets are syntactically valid Python via ast.parse."""
+    for label, src in (
+        ("code_explanation.code", validated.sections.code_explanation.code),
+        ("testing.python_test_code", validated.sections.testing.python_test_code),
+    ):
+        try:
+            ast.parse(src, filename=label)
+        except SyntaxError as exc:
+            return f"Python syntax error in {label} line {exc.lineno}: {exc.msg}"
+    return None
+
+
 def call_gemini_with_rotation(
     conn: psycopg.Connection[Any],
     *,
@@ -302,6 +319,7 @@ def call_gemini_with_rotation(
     budget_state: BudgetState,
 ) -> tuple[dict[str, Any] | None, str | None, str | None]:
     """Return (validated_payload, model_used, error_message)."""
+    global _LAST_CALL_TS
     min_interval = 60.0 / max(1, budget_state.rpm_limit)
     last_error = "No usable Gemini models remaining"
 
@@ -319,7 +337,13 @@ def call_gemini_with_rotation(
         if not can_call:
             return None, model, f"BUDGET_OR_CAP_STOP: {reason}"
 
-        time.sleep(min_interval + random.uniform(0.3, 0.9))
+        if _LAST_CALL_TS > 0.0:
+            wait_needed = (min_interval + random.uniform(0.2, 0.7)) - (
+                time.monotonic() - _LAST_CALL_TS
+            )
+            if wait_needed > 0:
+                time.sleep(wait_needed)
+        _LAST_CALL_TS = time.monotonic()
 
         endpoint = (
             f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
@@ -377,6 +401,10 @@ def call_gemini_with_rotation(
                     )
                 parsed = json.loads(text)
                 validated = GeneratedProblemPayload.model_validate(parsed)
+                if validated.confidence_level == "high" and not validated.is_title_guess:
+                    syntax_err = validate_generated_python(validated)
+                    if syntax_err:
+                        raise ValueError(syntax_err)
 
                 log_token_usage(
                     conn,
