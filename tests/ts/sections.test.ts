@@ -120,7 +120,10 @@ describe('13-section outline schema', () => {
       retention: {
         one_liner: 'Trade O(n) hash map space to turn O(n^2) pair search into O(n).',
         recognition_triggers: ['Need two items summing to a target', 'Index lookup matters'],
-        common_mistakes: ['Pre-populating map causing element to match itself'],
+        common_mistakes: [
+          'Pre-populating map causing element to match itself',
+          'Returning values instead of indices',
+        ],
         flashcard_qa: [
           {
             question: 'Why check complement before inserting current element?',

@@ -63,14 +63,17 @@ export interface CatalogResult {
   dbReady: boolean;
 }
 
+async function queryRows<T>(query: string, params: unknown[] = []): Promise<T[]> {
+  const rows = await getSql().query(query, params);
+  return rows as unknown as T[];
+}
+
 export async function getCatalogPage(filters: CatalogFilters): Promise<CatalogResult> {
   const page = Math.max(1, Number(filters.page) || 1);
   const limit = Math.min(100, Math.max(10, Number(filters.limit) || 25));
   const offset = (page - 1) * limit;
 
   try {
-    const sql = getSql();
-
     const conditions: string[] = [];
     const params: unknown[] = [];
 
@@ -144,20 +147,20 @@ export async function getCatalogPage(filters: CatalogFilters): Promise<CatalogRe
       topicRows,
       patternRows,
     ] = await Promise.all([
-      sql.query(countQuery, params) as Promise<Array<{ total: number }>>,
-      sql.query(listQuery, [...params, limit, offset]) as Promise<ProblemListItem[]>,
-      sql.query(`SELECT status, COUNT(*)::int AS count FROM problems GROUP BY status`) as Promise<
-        Array<{ status: string; count: number }>
-      >,
-      sql.query(
+      queryRows<{ total: number }>(countQuery, params),
+      queryRows<ProblemListItem>(listQuery, [...params, limit, offset]),
+      queryRows<{ status: string; count: number }>(
+        `SELECT status, COUNT(*)::int AS count FROM problems GROUP BY status`
+      ),
+      queryRows<{ difficulty: string; count: number }>(
         `SELECT difficulty, COUNT(*)::int AS count FROM problems GROUP BY difficulty`
-      ) as Promise<Array<{ difficulty: string; count: number }>>,
-      sql.query(
+      ),
+      queryRows<{ name: string; count: number }>(
         `SELECT t AS name, COUNT(*)::int AS count FROM problems, UNNEST(topics) AS t GROUP BY t ORDER BY count DESC, t ASC LIMIT 80`
-      ) as Promise<Array<{ name: string; count: number }>>,
-      sql.query(
+      ),
+      queryRows<{ name: string; count: number }>(
         `SELECT primary_pattern AS name, COUNT(*)::int AS count FROM problems WHERE primary_pattern IS NOT NULL AND primary_pattern <> '' GROUP BY primary_pattern ORDER BY count DESC, primary_pattern ASC LIMIT 60`
-      ) as Promise<Array<{ name: string; count: number }>>,
+      ),
     ]);
 
     const totalFiltered = countRows[0]?.total ?? 0;
@@ -216,8 +219,7 @@ export async function getProblemBySlug(slug: string): Promise<{
   next: NeighborProblem | null;
 }> {
   try {
-    const sql = getSql();
-    const rows = (await sql.query(
+    const rows = await queryRows<ProblemDetail>(
       `SELECT
         id, number, title, slug, difficulty, topics, original_link, is_premium,
         catalog_source, primary_pattern, status, review_reason, confidence_level,
@@ -227,7 +229,7 @@ export async function getProblemBySlug(slug: string): Promise<{
       WHERE slug = $1
       LIMIT 1`,
       [slug]
-    )) as ProblemDetail[];
+    );
 
     const problem = rows[0] ?? null;
     if (!problem) {
@@ -235,14 +237,14 @@ export async function getProblemBySlug(slug: string): Promise<{
     }
 
     const [prevRows, nextRows] = await Promise.all([
-      sql.query(
+      queryRows<NeighborProblem>(
         `SELECT number, title, slug, status FROM problems WHERE number < $1 ORDER BY number DESC LIMIT 1`,
         [problem.number]
-      ) as Promise<NeighborProblem[]>,
-      sql.query(
+      ),
+      queryRows<NeighborProblem>(
         `SELECT number, title, slug, status FROM problems WHERE number > $1 ORDER BY number ASC LIMIT 1`,
         [problem.number]
-      ) as Promise<NeighborProblem[]>,
+      ),
     ]);
 
     return {
@@ -316,8 +318,6 @@ export interface ProgressDashboardData {
 
 export async function getPublicProgressStats(): Promise<ProgressDashboardData> {
   try {
-    const sql = getSql();
-
     const [
       statusRows,
       diffRows,
@@ -328,10 +328,10 @@ export async function getPublicProgressStats(): Promise<ProgressDashboardData> {
       runRows,
       reviewRows,
     ] = await Promise.all([
-      sql.query(`SELECT status, COUNT(*)::int AS count FROM problems GROUP BY status`) as Promise<
-        Array<{ status: string; count: number }>
-      >,
-      sql.query(`
+      queryRows<{ status: string; count: number }>(
+        `SELECT status, COUNT(*)::int AS count FROM problems GROUP BY status`
+      ),
+      queryRows<ProgressDashboardData['difficultyBreakdown'][number]>(`
         SELECT
           difficulty,
           COUNT(*)::int AS total,
@@ -342,11 +342,19 @@ export async function getPublicProgressStats(): Promise<ProgressDashboardData> {
         FROM problems
         GROUP BY difficulty
         ORDER BY CASE difficulty WHEN 'Easy' THEN 1 WHEN 'Medium' THEN 2 ELSE 3 END
-      `) as Promise<ProgressDashboardData['difficultyBreakdown']>,
-      sql.query(
+      `),
+      queryRows<{ name: string; count: number }>(
         `SELECT primary_pattern AS name, COUNT(*)::int AS count FROM problems WHERE primary_pattern IS NOT NULL AND primary_pattern <> '' GROUP BY primary_pattern ORDER BY count DESC LIMIT 12`
-      ) as Promise<Array<{ name: string; count: number }>>,
-      sql.query(`
+      ),
+      queryRows<{
+        total_calls: number;
+        successful_calls: number;
+        prompt_tokens: string;
+        completion_tokens: string;
+        total_tokens: string;
+        estimated_cost_usd: string;
+        billed_cost_usd: string;
+      }>(`
         SELECT
           COUNT(*)::int AS total_calls,
           COUNT(*) FILTER (WHERE success = TRUE)::int AS successful_calls,
@@ -356,37 +364,25 @@ export async function getPublicProgressStats(): Promise<ProgressDashboardData> {
           COALESCE(SUM(estimated_cost_usd), 0)::numeric AS estimated_cost_usd,
           COALESCE(SUM(billed_cost_usd), 0)::numeric AS billed_cost_usd
         FROM token_usage_logs
-      `) as Promise<
-        Array<{
-          total_calls: number;
-          successful_calls: number;
-          prompt_tokens: string;
-          completion_tokens: string;
-          total_tokens: string;
-          estimated_cost_usd: string;
-          billed_cost_usd: string;
-        }>
-      >,
-      sql.query(
+      `),
+      queryRows<{ calls_today: number }>(
         `SELECT COUNT(*)::int AS calls_today FROM token_usage_logs WHERE created_at >= date_trunc('day', NOW() AT TIME ZONE 'UTC')`
-      ) as Promise<Array<{ calls_today: number }>>,
-      sql.query(`SELECT * FROM pipeline_settings WHERE id = 1 LIMIT 1`) as Promise<
-        Array<{
-          spend_limit_usd: string;
-          free_tier_only: boolean;
-          daily_request_limit: number;
-          rpm_limit: number;
-          catalog_total_count: number;
-          catalog_source: string;
-          catalog_synced_at: string | null;
-        }>
-      >,
-      sql.query(
+      ),
+      queryRows<{
+        spend_limit_usd: string;
+        free_tier_only: boolean;
+        daily_request_limit: number;
+        rpm_limit: number;
+        catalog_total_count: number;
+        catalog_source: string;
+        catalog_synced_at: string | null;
+      }>(`SELECT * FROM pipeline_settings WHERE id = 1 LIMIT 1`),
+      queryRows<ProgressDashboardData['recentRuns'][number]>(
         `SELECT id, github_run_id, trigger_type, model_used, status, batch_size, attempted_count, tested_count, needs_review_count, failed_count, total_tokens, estimated_cost_usd, billed_cost_usd, notes, started_at, finished_at FROM generation_runs ORDER BY started_at DESC LIMIT 20`
-      ) as Promise<ProgressDashboardData['recentRuns']>,
-      sql.query(
+      ),
+      queryRows<ProgressDashboardData['recentNeedsReview'][number]>(
         `SELECT number, title, slug, difficulty, review_reason FROM problems WHERE status = 'needs-review' ORDER BY updated_at DESC LIMIT 15`
-      ) as Promise<ProgressDashboardData['recentNeedsReview']>,
+      ),
     ]);
 
     const statusCounts: Record<string, number> = {};

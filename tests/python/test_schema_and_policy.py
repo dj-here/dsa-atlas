@@ -119,9 +119,12 @@ def _valid_payload(confidence="high", title_guess=False):
             "retention": {
                 "one_liner": "XOR is associative and self-inverse, leaving only the unpaired value.",
                 "recognition_triggers": ["Exactly one unpaired item", "O(1) space required"],
-                "common_mistakes": ["Using subtraction instead of XOR"],
+                "common_mistakes": [
+                    "Using subtraction instead of XOR",
+                    "Returning early before scanning all elements",
+                ],
                 "flashcard_qa": [
-                    {"question": "What is x ^ x?", "answer": "0"},
+                    {"question": "What is x ^ x?", "answer": "Zero (0), because matching bits cancel out."},
                     {"question": "Does order affect XOR?", "answer": "No, XOR is commutative and associative."},
                 ],
             },
