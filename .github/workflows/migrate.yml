@@ -1,0 +1,40 @@
+name: Neon Migrations & Catalog Sync
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'drizzle/*.sql'
+      - 'scripts/migrate.mjs'
+      - 'scripts/pipeline/catalog_sync.py'
+  workflow_dispatch:
+
+jobs:
+  migrate-and-sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install Node dependencies for migration runner
+        run: npm install --no-audit --no-fund
+
+      - name: Apply Neon Postgres migrations
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: npm run db:migrate
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install Python dependencies
+        run: pip install -r scripts/pipeline/requirements.txt
+
+      - name: Sync MIT problem catalog metadata to Neon
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: python scripts/pipeline/catalog_sync.py
