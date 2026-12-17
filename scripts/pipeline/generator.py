@@ -35,11 +35,15 @@ STRICT RULES:
 3. All code MUST be clean Python 3 using standard library modules only (e.g. typing, collections, heapq, bisect, math, functools, itertools, sqlite3). Avoid external third-party packages.
 4. In section 8 (code_explanation.code), write self-contained Python 3 code defining either `class Solution:` or a clearly named top-level function matching `input_output.function_signature`.
 5. In section 11 (testing.python_test_code), write thorough, deterministic Python tests (using `assert` statements or `unittest`) that directly exercise normal examples, edge cases, and custom/constraint sanity checks against the code in section 8. Assume section 8's code is imported via `from solution import *` OR already in scope; you may include `from solution import *` safely. Never read files, spawn processes, or use network/environment variables.
-6. Populate EVERY field of all 13 sections completely:
+6. Populate EVERY field of all 13 sections completely and concisely:
    - Section 4 (edge_cases): Address all 9 categories; if a category does not apply (e.g. negative numbers on a string-only problem), explain briefly why it is not applicable instead of leaving it blank.
    - Section 9 (dry_run): Provide concrete step-by-step trace rows tracking iteration, condition checks, variables, and container state.
    - Section 13 (retention): Include independent solve/recode checklist, observations, revisit guide, similar problems (number/title/why similar only), and active-recall flashcards.
 """
+
+
+def log(msg: str) -> None:
+    print(msg, flush=True)
 
 
 def load_budget_state(conn: psycopg.Connection[Any]) -> BudgetState:
@@ -56,7 +60,6 @@ def load_budget_state(conn: psycopg.Connection[Any]) -> BudgetState:
         else:
             db_limit, db_free, db_daily, db_rpm = (Decimal("0"), True, 400, 8)
 
-        # Allow environment variable overrides while defaulting safely to DB settings ($0 free-tier)
         env_limit = os.environ.get("SPEND_LIMIT_USD")
         env_free = os.environ.get("FREE_TIER_ONLY")
         env_daily = os.environ.get("GEMINI_DAILY_LIMIT")
@@ -92,14 +95,35 @@ def load_budget_state(conn: psycopg.Connection[Any]) -> BudgetState:
     )
 
 
+def print_diagnostics(conn: psycopg.Connection[Any]) -> None:
+    with conn.cursor() as cur:
+        cur.execute("SELECT status, COUNT(*)::int FROM problems GROUP BY status ORDER BY status")
+        counts = dict(cur.fetchall())
+        log(f"DB problem counts before run: {counts}")
+        cur.execute(
+            """
+            SELECT problem_number, model, http_status, success, LEFT(COALESCE(error_message, ''), 120)
+            FROM token_usage_logs
+            ORDER BY id DESC
+            LIMIT 5
+            """
+        )
+        recent = cur.fetchall()
+        if recent:
+            log(f"Recent API log rows (latest 5): {recent}")
+
+
 def recover_stale_locks(conn: psycopg.Connection[Any]) -> int:
     with conn.cursor() as cur:
         cur.execute(
             """
             UPDATE problems
-            SET status = 'pending', locked_at = NULL, updated_at = NOW()
+            SET status = 'pending',
+                locked_at = NULL,
+                attempts = GREATEST(attempts - 1, 0),
+                updated_at = NOW()
             WHERE status = 'generating'
-              AND locked_at < NOW() - INTERVAL '2 hours'
+              AND locked_at < NOW() - INTERVAL '20 minutes'
             """
         )
         recovered = cur.rowcount or 0
@@ -136,7 +160,7 @@ def claim_problems(
                     SELECT id
                     FROM problems
                     WHERE status = ANY(%s)
-                      AND attempts < 3
+                      AND attempts < 5
                     ORDER BY
                         CASE WHEN status = 'pending' THEN 0 ELSE 1 END,
                         number ASC
@@ -170,6 +194,25 @@ def claim_problems(
         }
         for r in rows
     ]
+
+
+def release_unprocessed(conn: psycopg.Connection[Any], remaining: list[dict[str, Any]]) -> None:
+    remaining_ids = [p["id"] for p in remaining]
+    if not remaining_ids:
+        return
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            UPDATE problems
+            SET status = 'pending',
+                locked_at = NULL,
+                attempts = GREATEST(attempts - 1, 0),
+                updated_at = NOW()
+            WHERE id = ANY(%s)
+            """,
+            (remaining_ids,),
+        )
+    conn.commit()
 
 
 def build_problem_prompt(problem: dict[str, Any]) -> str:
@@ -247,15 +290,20 @@ def call_gemini_with_retries(
     endpoint = (
         f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
     )
+
+    gen_config: dict[str, Any] = {
+        "temperature": 0.25,
+        "maxOutputTokens": 8192,
+        "responseMimeType": "application/json",
+        "responseSchema": response_schema,
+    }
+    if model.startswith("gemini-3"):
+        gen_config["thinkingConfig"] = {"thinkingLevel": "low"}
+
     body = {
         "systemInstruction": {"parts": [{"text": SYSTEM_PROMPT}]},
         "contents": [{"role": "user", "parts": [{"text": build_problem_prompt(problem)}]}],
-        "generationConfig": {
-            "temperature": 0.25,
-            "maxOutputTokens": 8192,
-            "responseMimeType": "application/json",
-            "responseSchema": response_schema,
-        },
+        "generationConfig": gen_config,
     }
 
     min_interval = 60.0 / max(1, budget_state.rpm_limit)
@@ -266,16 +314,18 @@ def call_gemini_with_retries(
         if not can_call:
             return None, f"BUDGET_OR_CAP_STOP: {reason}"
 
-        time.sleep(min_interval + random.uniform(0.2, 0.8))
+        time.sleep(min_interval + random.uniform(0.2, 0.7))
 
         http_status: int | None = None
+        t0 = time.perf_counter()
         try:
             resp = requests.post(
                 endpoint,
                 params={"key": api_key},
                 json=body,
-                timeout=90,
+                timeout=(15, 65),
             )
+            elapsed = time.perf_counter() - t0
             http_status = resp.status_code
             budget_state.calls_today += 1
 
@@ -290,12 +340,18 @@ def call_gemini_with_retries(
                 )
                 budget_state.total_billed_usd += billed_cost
 
-                text = (
-                    raw_json.get("candidates", [{}])[0]
-                    .get("content", {})
-                    .get("parts", [{}])[0]
-                    .get("text", "")
-                )
+                cand0 = (raw_json.get("candidates") or [{}])[0]
+                parts = cand0.get("content", {}).get("parts", [])
+                text_parts = [
+                    p.get("text", "")
+                    for p in parts
+                    if isinstance(p, dict) and not p.get("thought") and p.get("text")
+                ]
+                text = text_parts[-1] if text_parts else ""
+                if not text:
+                    raise ValueError(
+                        f"Empty model text (finishReason={cand0.get('finishReason')})"
+                    )
                 parsed = json.loads(text)
                 validated = GeneratedProblemPayload.model_validate(parsed)
 
@@ -314,10 +370,20 @@ def call_gemini_with_retries(
                     success=True,
                     error_message=None,
                 )
+                log(
+                    f"  -> OK HTTP 200 ({elapsed:.1f}s, {t_tok} tokens, confidence={validated.confidence_level})"
+                )
                 return validated.model_dump(), None
 
             err_text = resp.text[:400]
             last_error = f"HTTP {http_status}: {err_text}"
+            log(f"  -> ERROR HTTP {http_status} ({elapsed:.1f}s): {err_text[:180]}")
+
+            # Fallback if thinkingConfig isn't supported by a specific model alias
+            if http_status == 400 and "thinkingConfig" in err_text and "thinkingConfig" in body["generationConfig"]:
+                del body["generationConfig"]["thinkingConfig"]
+                continue
+
             log_token_usage(
                 conn,
                 run_id=run_id,
@@ -336,12 +402,20 @@ def call_gemini_with_retries(
 
             if http_status in (429, 500, 502, 503, 504):
                 retry_after = resp.headers.get("Retry-After")
-                wait_s = float(retry_after) if retry_after and retry_after.isdigit() else (8 * (2**retry))
-                time.sleep(min(wait_s, 60))
+                wait_s = (
+                    float(retry_after)
+                    if retry_after and retry_after.isdigit()
+                    else (10 * (2**retry))
+                )
+                wait_s = min(wait_s, 45.0)
+                log(f"  -> Sleeping {wait_s:.1f}s before retry {retry + 1}/3")
+                time.sleep(wait_s)
                 continue
             break
         except Exception as exc:
+            elapsed = time.perf_counter() - t0
             last_error = f"Exception ({type(exc).__name__}): {exc}"
+            log(f"  -> {last_error} ({elapsed:.1f}s)")
             log_token_usage(
                 conn,
                 run_id=run_id,
@@ -368,6 +442,11 @@ def main() -> None:
     parser.add_argument("--problem-numbers", type=str, default="")
     parser.add_argument("--retry-failed", action="store_true")
     parser.add_argument("--skip-catalog-sync", action="store_true")
+    parser.add_argument(
+        "--max-runtime-seconds",
+        type=int,
+        default=int(os.environ.get("MAX_RUNTIME_SECONDS", "1080")),
+    )
     parser.add_argument("--output", type=str, default="pipeline_artifacts/candidates.json")
     args = parser.parse_args()
 
@@ -377,6 +456,8 @@ def main() -> None:
         raise SystemExit("DATABASE_URL must be set")
     if not api_key:
         raise SystemExit("GEMINI_API_KEY must be set")
+
+    job_start = time.monotonic()
 
     if not args.skip_catalog_sync:
         sync_to_neon(db_url)
@@ -391,16 +472,19 @@ def main() -> None:
     with psycopg.connect(db_url) as conn:
         recovered = recover_stale_locks(conn)
         if recovered:
-            print(f"Recovered {recovered} stale generating locks.")
+            log(f"Recovered {recovered} stale generating locks.")
+
+        print_diagnostics(conn)
 
         budget_state = load_budget_state(conn)
         model = resolve_gemini_model(
             api_key, os.environ.get("GEMINI_MODEL"), budget_state.free_tier_only
         )
-        print(
+        log(
             f"Using model={model}, free_tier_only={budget_state.free_tier_only}, "
             f"spend_limit=${budget_state.spend_limit_usd}, "
-            f"calls_today={budget_state.calls_today}/{budget_state.daily_request_limit}"
+            f"calls_today={budget_state.calls_today}/{budget_state.daily_request_limit}, "
+            f"rpm_limit={budget_state.rpm_limit}"
         )
 
         trigger_type = os.environ.get("GITHUB_EVENT_NAME", "manual")
@@ -431,10 +515,18 @@ def main() -> None:
                 )
             conn.commit()
             output_path.write_text(
-                json.dumps({"run_id": run_id, "model_used": model, "halted_reason": reason, "candidates": []}, indent=2),
+                json.dumps(
+                    {
+                        "run_id": run_id,
+                        "model_used": model,
+                        "halted_reason": reason,
+                        "candidates": [],
+                    },
+                    indent=2,
+                ),
                 encoding="utf-8",
             )
-            print(f"Halted before batch: {reason}")
+            log(f"Halted before batch: {reason}")
             return
 
         claimed = claim_problems(
@@ -443,14 +535,24 @@ def main() -> None:
             problem_numbers=specific_nums or None,
             retry_failed=args.retry_failed,
         )
-        print(f"Claimed {len(claimed)} problems for run #{run_id}.")
+        log(f"Claimed {len(claimed)} problems for run #{run_id}.")
 
         response_schema = build_gemini_response_schema()
         candidates: list[dict[str, Any]] = []
         halted_reason: str | None = None
 
         for idx, prob in enumerate(claimed, start=1):
-            print(f"[{idx}/{len(claimed)}] Generating #{prob['number']} {prob['title']}...")
+            elapsed_total = time.monotonic() - job_start
+            if idx > 1 and elapsed_total >= args.max_runtime_seconds:
+                halted_reason = (
+                    f"Soft runtime limit reached ({int(elapsed_total)}s); "
+                    f"handing off {len(candidates)} generated problems cleanly."
+                )
+                log(halted_reason)
+                release_unprocessed(conn, claimed[idx - 1 :])
+                break
+
+            log(f"[{idx}/{len(claimed)}] Generating #{prob['number']} {prob['title']}...")
             payload, err = call_gemini_with_retries(
                 conn,
                 run_id=run_id,
@@ -462,22 +564,7 @@ def main() -> None:
             )
             if err and err.startswith("BUDGET_OR_CAP_STOP:"):
                 halted_reason = err
-                # Release unclaimed remaining problems cleanly back to pending
-                remaining_ids = [p["id"] for p in claimed[idx - 1 :]]
-                if remaining_ids:
-                    with conn.cursor() as cur:
-                        cur.execute(
-                            """
-                            UPDATE problems
-                            SET status = 'pending',
-                                locked_at = NULL,
-                                attempts = GREATEST(attempts - 1, 0),
-                                updated_at = NOW()
-                            WHERE id = ANY(%s)
-                            """,
-                            (remaining_ids,),
-                        )
-                    conn.commit()
+                release_unprocessed(conn, claimed[idx - 1 :])
                 break
 
             candidates.append(
@@ -500,7 +587,7 @@ def main() -> None:
             ),
             encoding="utf-8",
         )
-        print(f"Wrote {len(candidates)} candidate entries to {output_path}.")
+        log(f"Wrote {len(candidates)} candidate entries to {output_path}.")
 
 
 if __name__ == "__main__":

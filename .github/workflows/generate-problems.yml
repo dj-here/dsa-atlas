@@ -31,7 +31,7 @@ concurrency:
 jobs:
   prepare-and-generate:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
@@ -56,6 +56,7 @@ jobs:
 
       - name: Generate batch via Gemini API
         env:
+          PYTHONUNBUFFERED: '1'
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           SPEND_LIMIT_USD: ${{ vars.SPEND_LIMIT_USD || '0' }}
@@ -63,7 +64,8 @@ jobs:
           GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-3.8-flash' }}
           GEMINI_RPM_LIMIT: ${{ vars.GEMINI_RPM_LIMIT || '8' }}
           GEMINI_DAILY_LIMIT: ${{ vars.GEMINI_DAILY_LIMIT || '400' }}
-          BATCH_SIZE: ${{ inputs.batch_size || vars.BATCH_SIZE || '25' }}
+          MAX_RUNTIME_SECONDS: ${{ vars.MAX_RUNTIME_SECONDS || '1200' }}
+          BATCH_SIZE: ${{ inputs.batch_size || vars.BATCH_SIZE || '20' }}
         run: |
           ARGS="--batch-size $BATCH_SIZE --output pipeline_artifacts/candidates.json"
           if [ -n "${{ inputs.problem_numbers }}" ]; then
