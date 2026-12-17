@@ -34,8 +34,11 @@ STRICT RULES:
 2. NEVER guess a problem from its title alone. If you are not completely certain about the exact mathematical/algorithmic problem behind the given number, title, slug, and topics (for instance, recent problems, locked/premium problems you do not reliably know, or ambiguous titles), you MUST set confidence_level="uncertain", is_title_guess=true, and explain why in uncertainty_reason.
 3. All code MUST be clean Python 3 using standard library modules only (e.g. typing, collections, heapq, bisect, math, functools, itertools, sqlite3). Avoid external third-party packages.
 4. In section 8 (code_explanation.code), write self-contained Python 3 code defining either `class Solution:` or a clearly named top-level function matching `input_output.function_signature`.
-5. In section 11 (testing.python_test_code), write thorough, deterministic Python tests (using `assert` statements or `unittest`) that directly exercise normal cases, edge cases, and randomized/boundary sanity checks against the code in section 8. Assume section 8's code is imported via `from solution import *` OR already in scope; you may include `from solution import *` safely. Never read files, spawn processes, or use network/environment variables.
-6. Every one of the 13 sections must be complete, accurate, and richly informative.
+5. In section 11 (testing.python_test_code), write thorough, deterministic Python tests (using `assert` statements or `unittest`) that directly exercise normal examples, edge cases, and custom/constraint sanity checks against the code in section 8. Assume section 8's code is imported via `from solution import *` OR already in scope; you may include `from solution import *` safely. Never read files, spawn processes, or use network/environment variables.
+6. Populate EVERY field of all 13 sections completely:
+   - Section 4 (edge_cases): Address all 9 categories; if a category does not apply (e.g. negative numbers on a string-only problem), explain briefly why it is not applicable instead of leaving it blank.
+   - Section 9 (dry_run): Provide concrete step-by-step trace rows tracking iteration, condition checks, variables, and container state.
+   - Section 13 (retention): Include independent solve/recode checklist, observations, revisit guide, similar problems (number/title/why similar only), and active-recall flashcards.
 """
 
 
@@ -249,6 +252,7 @@ def call_gemini_with_retries(
         "contents": [{"role": "user", "parts": [{"text": build_problem_prompt(problem)}]}],
         "generationConfig": {
             "temperature": 0.25,
+            "maxOutputTokens": 8192,
             "responseMimeType": "application/json",
             "responseSchema": response_schema,
         },
