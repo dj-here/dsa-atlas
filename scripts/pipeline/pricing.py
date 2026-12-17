@@ -24,19 +24,21 @@ LIST_PRICING_PER_1M: dict[str, tuple[float, float]] = {
 }
 
 FREE_TIER_SAFE_PREFIXES = (
-    "gemini-3.8-flash",
     "gemini-3.6-flash",
     "gemini-3.5-flash-lite",
     "gemini-3.1-flash-lite",
+    "gemini-3.8-flash",
     "gemini-2.5-flash",
+    "gemini-2.5-flash-lite",
 )
 
 PREFERRED_FREE_ORDER = [
-    "gemini-3.8-flash",
     "gemini-3.6-flash",
     "gemini-3.5-flash-lite",
+    "gemini-3.8-flash",
     "gemini-3.1-flash-lite",
     "gemini-2.5-flash",
+    "gemini-2.5-flash-lite",
 ]
 
 
@@ -54,7 +56,15 @@ def is_free_tier_model(model: str) -> bool:
     norm = model.replace("models/", "").strip().lower()
     if any(norm.startswith(p) for p in FREE_TIER_SAFE_PREFIXES):
         return True
-    return "flash" in norm and "pro" not in norm and "image" not in norm and "veo" not in norm
+    return (
+        "flash" in norm
+        and "pro" not in norm
+        and "image" not in norm
+        and "veo" not in norm
+        and "tts" not in norm
+        and "audio" not in norm
+        and "live" not in norm
+    )
 
 
 def calculate_token_costs(
@@ -110,46 +120,57 @@ def check_can_make_call(state: BudgetState, model: str) -> tuple[bool, str]:
     return True, "ok"
 
 
-def resolve_gemini_model(api_key: str, preferred_model: str | None, free_tier_only: bool) -> str:
+def discover_gemini_models(
+    api_key: str,
+    preferred_model: str | None,
+    free_tier_only: bool,
+) -> list[str]:
     """
-    Verify preferred_model against Google Gemini's /v1beta/models list (zero token cost).
-    Falls back cleanly if a model name was deprecated or unavailable on the key.
+    Query /v1beta/models (zero token cost) and return an ordered candidate list of
+    usable Gemini text-generation models (free-tier Flash models when free_tier_only=True).
     """
     preferred = (preferred_model or "").replace("models/", "").strip()
+    ordered: list[str] = []
+
     try:
         resp = requests.get(
             "https://generativelanguage.googleapis.com/v1beta/models",
             params={"key": api_key, "pageSize": 100},
             timeout=20,
         )
-        if resp.status_code != 200:
-            return preferred or "gemini-3.8-flash"
+        if resp.status_code == 200:
+            models_data: list[dict[str, Any]] = resp.json().get("models", [])
+            usable = [
+                m.get("name", "").replace("models/", "")
+                for m in models_data
+                if "generateContent" in m.get("supportedGenerationMethods", [])
+            ]
+            usable_set = set(usable)
+            print(f"Discovered {len(usable)} generateContent models: {sorted(usable)[:20]}", flush=True)
 
-        models_data: list[dict[str, Any]] = resp.json().get("models", [])
-        usable = [
-            m.get("name", "").replace("models/", "")
-            for m in models_data
-            if "generateContent" in m.get("supportedGenerationMethods", [])
-        ]
-        usable_set = set(usable)
+            if preferred and preferred in usable_set:
+                if not free_tier_only or is_free_tier_model(preferred):
+                    ordered.append(preferred)
 
-        if preferred and preferred in usable_set:
-            if not free_tier_only or is_free_tier_model(preferred):
-                return preferred
+            for candidate in PREFERRED_FREE_ORDER:
+                if candidate in usable_set and candidate not in ordered:
+                    ordered.append(candidate)
 
-        for candidate in PREFERRED_FREE_ORDER:
-            if candidate in usable_set:
-                return candidate
+            for name in usable:
+                if name not in ordered and (not free_tier_only or is_free_tier_model(name)):
+                    if "gemini" in name.lower():
+                        ordered.append(name)
+    except Exception as exc:
+        print(f"Model discovery warning: {exc}", flush=True)
 
-        for name in usable:
-            if is_free_tier_model(name):
-                return name
+    if not ordered:
+        for fallback in ([preferred] if preferred else []) + PREFERRED_FREE_ORDER:
+            if fallback and fallback not in ordered and (not free_tier_only or is_free_tier_model(fallback)):
+                ordered.append(fallback)
 
-        if preferred:
-            return preferred
-        if usable:
-            return usable[0]
-    except Exception:
-        pass
+    return ordered
 
-    return preferred or "gemini-3.8-flash"
+
+def resolve_gemini_model(api_key: str, preferred_model: str | None, free_tier_only: bool) -> str:
+    models = discover_gemini_models(api_key, preferred_model, free_tier_only)
+    return models[0] if models else (preferred_model or "gemini-3.6-flash")

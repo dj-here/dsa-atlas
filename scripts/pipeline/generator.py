@@ -1,7 +1,7 @@
 """
 Job 1 (has secrets): Claim pending/retryable problems from Neon, call Gemini API with
-rate limiting & retries, enforce spend cap, log every API call, and write candidates.json
-(without any secrets) for the isolated sandbox job.
+multi-model free-tier rotation, rate limiting & retries, enforce spend cap, log every API
+call, and write candidates.json (without any secrets) for the isolated sandbox job.
 """
 
 from __future__ import annotations
@@ -10,6 +10,7 @@ import argparse
 import json
 import os
 import random
+import re
 import time
 from decimal import Decimal
 from pathlib import Path
@@ -23,7 +24,7 @@ from pricing import (
     BudgetState,
     calculate_token_costs,
     check_can_make_call,
-    resolve_gemini_model,
+    discover_gemini_models,
 )
 from schema import GeneratedProblemPayload, build_gemini_response_schema
 
@@ -58,7 +59,7 @@ def load_budget_state(conn: psycopg.Connection[Any]) -> BudgetState:
         if row:
             db_limit, db_free, db_daily, db_rpm = row
         else:
-            db_limit, db_free, db_daily, db_rpm = (Decimal("0"), True, 400, 8)
+            db_limit, db_free, db_daily, db_rpm = (Decimal("0"), True, 400, 5)
 
         env_limit = os.environ.get("SPEND_LIMIT_USD")
         env_free = os.environ.get("FREE_TIER_ONLY")
@@ -102,7 +103,8 @@ def print_diagnostics(conn: psycopg.Connection[Any]) -> None:
         log(f"DB problem counts before run: {counts}")
         cur.execute(
             """
-            SELECT problem_number, model, http_status, success, LEFT(COALESCE(error_message, ''), 120)
+            SELECT problem_number, model, http_status, success,
+                   REPLACE(LEFT(COALESCE(error_message, ''), 220), E'\n', ' ')
             FROM token_usage_logs
             ORDER BY id DESC
             LIMIT 5
@@ -161,9 +163,7 @@ def claim_problems(
                     FROM problems
                     WHERE status = ANY(%s)
                       AND attempts < 5
-                    ORDER BY
-                        CASE WHEN status = 'pending' THEN 0 ELSE 1 END,
-                        number ASC
+                    ORDER BY number ASC
                     LIMIT %s
                     FOR UPDATE SKIP LOCKED
                 )
@@ -181,7 +181,7 @@ def claim_problems(
         rows = cur.fetchall()
     conn.commit()
 
-    return [
+    claimed = [
         {
             "id": r[0],
             "number": r[1],
@@ -194,6 +194,8 @@ def claim_problems(
         }
         for r in rows
     ]
+    claimed.sort(key=lambda x: x["number"])
+    return claimed
 
 
 def release_unprocessed(conn: psycopg.Connection[Any], remaining: list[dict[str, Any]]) -> None:
@@ -277,44 +279,65 @@ def log_token_usage(
     conn.commit()
 
 
-def call_gemini_with_retries(
+def parse_429_info(resp_text: str) -> tuple[bool, float | None, str]:
+    """Return (is_daily_exhausted, retry_delay_seconds, concise_summary)."""
+    compact = re.sub(r"\s+", " ", resp_text).strip()
+    is_daily = "PerDay" in compact or "RPD" in compact or "RequestsPerDay" in compact
+    delay: float | None = None
+    m = re.search(r'"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"', compact)
+    if m:
+        delay = float(m.group(1))
+    return is_daily, delay, compact[:320]
+
+
+def call_gemini_with_rotation(
     conn: psycopg.Connection[Any],
     *,
     run_id: int,
     api_key: str,
-    model: str,
+    available_models: list[str],
+    exhausted_models: set[str],
     problem: dict[str, Any],
     response_schema: dict[str, Any],
     budget_state: BudgetState,
-) -> tuple[dict[str, Any] | None, str | None]:
-    endpoint = (
-        f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-    )
-
-    gen_config: dict[str, Any] = {
-        "temperature": 0.25,
-        "maxOutputTokens": 8192,
-        "responseMimeType": "application/json",
-        "responseSchema": response_schema,
-    }
-    if model.startswith("gemini-3"):
-        gen_config["thinkingConfig"] = {"thinkingLevel": "low"}
-
-    body = {
-        "systemInstruction": {"parts": [{"text": SYSTEM_PROMPT}]},
-        "contents": [{"role": "user", "parts": [{"text": build_problem_prompt(problem)}]}],
-        "generationConfig": gen_config,
-    }
-
+) -> tuple[dict[str, Any] | None, str | None, str | None]:
+    """Return (validated_payload, model_used, error_message)."""
     min_interval = 60.0 / max(1, budget_state.rpm_limit)
-    last_error = "Unknown generation failure"
+    last_error = "No usable Gemini models remaining"
 
-    for retry in range(3):
+    active_candidates = [m for m in available_models if m not in exhausted_models]
+    if not active_candidates:
+        return None, None, "BUDGET_OR_CAP_STOP: All free-tier models reached quota limits."
+
+    for attempt_idx in range(min(4, max(2, len(active_candidates) + 1))):
+        active_candidates = [m for m in available_models if m not in exhausted_models]
+        if not active_candidates:
+            return None, None, "BUDGET_OR_CAP_STOP: All free-tier models reached daily/rate quota."
+
+        model = active_candidates[attempt_idx % len(active_candidates)]
         can_call, reason = check_can_make_call(budget_state, model)
         if not can_call:
-            return None, f"BUDGET_OR_CAP_STOP: {reason}"
+            return None, model, f"BUDGET_OR_CAP_STOP: {reason}"
 
-        time.sleep(min_interval + random.uniform(0.2, 0.7))
+        time.sleep(min_interval + random.uniform(0.3, 0.9))
+
+        endpoint = (
+            f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+        )
+        gen_config: dict[str, Any] = {
+            "temperature": 0.25,
+            "maxOutputTokens": 8192,
+            "responseMimeType": "application/json",
+            "responseSchema": response_schema,
+        }
+        if model.startswith("gemini-3"):
+            gen_config["thinkingConfig"] = {"thinkingLevel": "low"}
+
+        body = {
+            "systemInstruction": {"parts": [{"text": SYSTEM_PROMPT}]},
+            "contents": [{"role": "user", "parts": [{"text": build_problem_prompt(problem)}]}],
+            "generationConfig": gen_config,
+        }
 
         http_status: int | None = None
         t0 = time.perf_counter()
@@ -323,7 +346,7 @@ def call_gemini_with_retries(
                 endpoint,
                 params={"key": api_key},
                 json=body,
-                timeout=(15, 65),
+                timeout=(15, 110),
             )
             elapsed = time.perf_counter() - t0
             http_status = resp.status_code
@@ -371,17 +394,44 @@ def call_gemini_with_retries(
                     error_message=None,
                 )
                 log(
-                    f"  -> OK HTTP 200 ({elapsed:.1f}s, {t_tok} tokens, confidence={validated.confidence_level})"
+                    f"  -> OK [{model}] HTTP 200 ({elapsed:.1f}s, {t_tok} tok, conf={validated.confidence_level})"
                 )
-                return validated.model_dump(), None
+                return validated.model_dump(), model, None
 
-            err_text = resp.text[:400]
-            last_error = f"HTTP {http_status}: {err_text}"
-            log(f"  -> ERROR HTTP {http_status} ({elapsed:.1f}s): {err_text[:180]}")
+            if http_status == 429:
+                is_daily, retry_delay, compact = parse_429_info(resp.text)
+                last_error = f"HTTP 429 [{model}]: {compact}"
+                log(f"  -> {last_error}")
+                log_token_usage(
+                    conn,
+                    run_id=run_id,
+                    problem=problem,
+                    model=model,
+                    prompt_tokens=0,
+                    completion_tokens=0,
+                    total_tokens=0,
+                    estimated_cost=Decimal("0"),
+                    billed_cost=Decimal("0"),
+                    free_tier_only=budget_state.free_tier_only,
+                    http_status=http_status,
+                    success=False,
+                    error_message=last_error,
+                )
+                if is_daily:
+                    log(f"  -> Marking {model} daily-exhausted; rotating to next model.")
+                    exhausted_models.add(model)
+                    continue
+                wait_s = min(retry_delay if retry_delay else (12.0 * (attempt_idx + 1)), 45.0)
+                log(f"  -> Rate limited on {model}; sleeping {wait_s:.1f}s / rotating...")
+                time.sleep(wait_s)
+                continue
 
-            # Fallback if thinkingConfig isn't supported by a specific model alias
-            if http_status == 400 and "thinkingConfig" in err_text and "thinkingConfig" in body["generationConfig"]:
-                del body["generationConfig"]["thinkingConfig"]
+            compact_err = re.sub(r"\s+", " ", resp.text).strip()[:320]
+            last_error = f"HTTP {http_status} [{model}]: {compact_err}"
+            log(f"  -> ERROR {last_error} ({elapsed:.1f}s)")
+
+            if http_status == 400 and "thinkingConfig" in compact_err and "thinkingConfig" in gen_config:
+                del gen_config["thinkingConfig"]
                 continue
 
             log_token_usage(
@@ -400,21 +450,16 @@ def call_gemini_with_retries(
                 error_message=last_error,
             )
 
-            if http_status in (429, 500, 502, 503, 504):
-                retry_after = resp.headers.get("Retry-After")
-                wait_s = (
-                    float(retry_after)
-                    if retry_after and retry_after.isdigit()
-                    else (10 * (2**retry))
-                )
-                wait_s = min(wait_s, 45.0)
-                log(f"  -> Sleeping {wait_s:.1f}s before retry {retry + 1}/3")
-                time.sleep(wait_s)
+            if http_status == 404:
+                exhausted_models.add(model)
+                continue
+            if http_status in (500, 502, 503, 504):
+                time.sleep(8 * (attempt_idx + 1))
                 continue
             break
         except Exception as exc:
             elapsed = time.perf_counter() - t0
-            last_error = f"Exception ({type(exc).__name__}): {exc}"
+            last_error = f"Exception [{model}] ({type(exc).__name__}): {exc}"
             log(f"  -> {last_error} ({elapsed:.1f}s)")
             log_token_usage(
                 conn,
@@ -431,9 +476,9 @@ def call_gemini_with_retries(
                 success=False,
                 error_message=last_error,
             )
-            time.sleep(4 * (retry + 1))
+            time.sleep(5 * (attempt_idx + 1))
 
-    return None, last_error
+    return None, None, last_error
 
 
 def main() -> None:
@@ -445,7 +490,7 @@ def main() -> None:
     parser.add_argument(
         "--max-runtime-seconds",
         type=int,
-        default=int(os.environ.get("MAX_RUNTIME_SECONDS", "1080")),
+        default=int(os.environ.get("MAX_RUNTIME_SECONDS", "1140")),
     )
     parser.add_argument("--output", type=str, default="pipeline_artifacts/candidates.json")
     args = parser.parse_args()
@@ -477,11 +522,12 @@ def main() -> None:
         print_diagnostics(conn)
 
         budget_state = load_budget_state(conn)
-        model = resolve_gemini_model(
+        available_models = discover_gemini_models(
             api_key, os.environ.get("GEMINI_MODEL"), budget_state.free_tier_only
         )
+        primary_model = available_models[0] if available_models else "gemini-3.6-flash"
         log(
-            f"Using model={model}, free_tier_only={budget_state.free_tier_only}, "
+            f"Model rotation order={available_models[:6]}, free_tier_only={budget_state.free_tier_only}, "
             f"spend_limit=${budget_state.spend_limit_usd}, "
             f"calls_today={budget_state.calls_today}/{budget_state.daily_request_limit}, "
             f"rpm_limit={budget_state.rpm_limit}"
@@ -497,12 +543,12 @@ def main() -> None:
                 VALUES (%s, %s, %s, 'running', %s)
                 RETURNING id
                 """,
-                (gh_run_id, trigger_type, model, args.batch_size),
+                (gh_run_id, trigger_type, primary_model, args.batch_size),
             )
             run_id = int(cur.fetchone()[0])
         conn.commit()
 
-        can_start, reason = check_can_make_call(budget_state, model)
+        can_start, reason = check_can_make_call(budget_state, primary_model)
         if not can_start:
             with conn.cursor() as cur:
                 cur.execute(
@@ -518,7 +564,7 @@ def main() -> None:
                 json.dumps(
                     {
                         "run_id": run_id,
-                        "model_used": model,
+                        "model_used": primary_model,
                         "halted_reason": reason,
                         "candidates": [],
                     },
@@ -539,6 +585,7 @@ def main() -> None:
 
         response_schema = build_gemini_response_schema()
         candidates: list[dict[str, Any]] = []
+        exhausted_models: set[str] = set()
         halted_reason: str | None = None
 
         for idx, prob in enumerate(claimed, start=1):
@@ -553,11 +600,12 @@ def main() -> None:
                 break
 
             log(f"[{idx}/{len(claimed)}] Generating #{prob['number']} {prob['title']}...")
-            payload, err = call_gemini_with_retries(
+            payload, used_model, err = call_gemini_with_rotation(
                 conn,
                 run_id=run_id,
                 api_key=api_key,
-                model=model,
+                available_models=available_models,
+                exhausted_models=exhausted_models,
                 problem=prob,
                 response_schema=response_schema,
                 budget_state=budget_state,
@@ -570,6 +618,7 @@ def main() -> None:
             candidates.append(
                 {
                     "problem": prob,
+                    "model_used": used_model or primary_model,
                     "payload": payload,
                     "generation_error": err,
                 }
@@ -579,7 +628,7 @@ def main() -> None:
             json.dumps(
                 {
                     "run_id": run_id,
-                    "model_used": model,
+                    "model_used": primary_model,
                     "halted_reason": halted_reason,
                     "candidates": candidates,
                 },

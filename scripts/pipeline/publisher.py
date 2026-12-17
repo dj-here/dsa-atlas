@@ -91,6 +91,7 @@ def main() -> None:
                 prob = item["problem"]
                 slug = prob["slug"]
                 payload = item.get("payload")
+                item_model = item.get("model_used") or model_used
                 gen_err = item.get("generation_error")
                 sbx = results_map.get(slug)
 
@@ -145,7 +146,7 @@ def main() -> None:
                             py_code,
                             test_code,
                             json.dumps(sbx) if sbx else None,
-                            model_used,
+                            item_model,
                             prob["id"],
                         ),
                     )
@@ -163,7 +164,7 @@ def main() -> None:
                         (
                             status,
                             review_reason[:500] if review_reason else None,
-                            model_used,
+                            item_model,
                             prob["id"],
                         ),
                     )
